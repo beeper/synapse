@@ -384,3 +384,8 @@ class ExperimentalConfig(Config):
         # MSC4536: Additional endpoints for fetching user profiles
         # Tracked in: https://github.com/element-hq/synapse/issues/20471
         self.msc4536_enabled: bool = experimental.get("msc4536_enabled", False)
+
+        self.beeper_user_notification_counts_enabled = experimental.get(
+            "beeper_user_notification_counts_enabled",
+            False,
+        )
