@@ -367,7 +367,7 @@ target-version = "py311"
 # flake8-bugbear compatible checks. Its error codes are described at
 # https://beta.ruff.rs/docs/rules/#flake8-bugbear-b
 #  B023: Functions defined inside a loop must not use variables redefined in the loop
-ignore = ["B023", "E501", "E731"]
+ignore = ["B023", "E501", "E731", "G004"]
 select = [
     # pycodestyle
     "E",
