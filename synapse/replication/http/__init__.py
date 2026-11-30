@@ -32,6 +32,7 @@ from synapse.replication.http import (
     presence,
     profile,
     push,
+    receipts,
     register,
     send_events,
     state,
@@ -57,6 +58,7 @@ class ReplicationRestResource(JsonResource):
         membership.register_servlets(hs, self)
         streams.register_servlets(hs, self)
         account_data.register_servlets(hs, self)
+        receipts.register_servlets(hs, self)
         push.register_servlets(hs, self)
         state.register_servlets(hs, self)
         devices.register_servlets(hs, self)

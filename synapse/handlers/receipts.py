@@ -19,10 +19,12 @@
 #
 #
 import logging
+import random
 from typing import TYPE_CHECKING, Callable, Iterable, Sequence
 
 from synapse.api.constants import Direction, EduTypes, ReceiptTypes
 from synapse.appservice import ApplicationService
+from synapse.replication.http.receipts import ReplicationJoinReadReceiptRestServlet
 from synapse.streams import EventSource
 from synapse.types import (
     JsonDict,
@@ -74,6 +76,12 @@ class ReceiptsHandler:
 
         self.clock = self.hs.get_clock()
         self.state = hs.get_state_handler()
+
+        self._instance_name = hs.get_instance_name()
+        self._receipts_writers = hs.config.worker.writers.receipts
+        self._join_read_receipt_client = (
+            ReplicationJoinReadReceiptRestServlet.make_client(hs)
+        )
 
     async def _received_remote_receipt(self, origin: str, content: JsonDict) -> None:
         """Called when we receive an EDU of type m.receipt from a remote HS."""
@@ -216,6 +224,25 @@ class ReceiptsHandler:
 
         if self.federation_sender and receipt_type != ReceiptTypes.READ_PRIVATE:
             await self.federation_sender.send_read_receipt(receipt)
+
+    async def add_join_read_receipt(
+        self, room_id: str, user_id: UserID, event_id: str
+    ) -> None:
+        """Mark a local user's own join event as read, so clients have a read
+        position to count unread messages and place the unread divider from.
+        """
+        if self._instance_name not in self._receipts_writers:
+            await self._join_read_receipt_client(
+                instance_name=random.choice(self._receipts_writers),
+                room_id=room_id,
+                user_id=user_id.to_string(),
+                event_id=event_id,
+            )
+            return
+
+        await self.received_client_receipt(
+            room_id, ReceiptTypes.READ, user_id, event_id, thread_id=None
+        )
 
 
 class ReceiptEventSource(EventSource[MultiWriterStreamToken, JsonMapping]):
