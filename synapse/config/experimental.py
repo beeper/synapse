@@ -321,3 +321,7 @@ class ExperimentalConfig(Config):
             "beeper_user_notification_counts_enabled",
             False,
         )
+
+        self.beeper_join_read_receipt_enabled: bool = experimental.get(
+            "beeper_join_read_receipt_enabled", False
+        )

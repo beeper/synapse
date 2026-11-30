@@ -19,10 +19,13 @@
 #
 #
 import logging
+import random
 from typing import TYPE_CHECKING, Callable, Iterable, Sequence
 
 from synapse.api.constants import Direction, EduTypes, ReceiptTypes
+from synapse.api.errors import AuthError
 from synapse.appservice import ApplicationService
+from synapse.replication.http.receipts import ReplicationJoinReadReceiptRestServlet
 from synapse.streams import EventSource
 from synapse.types import (
     JsonDict,
@@ -74,6 +77,12 @@ class ReceiptsHandler:
 
         self.clock = self.hs.get_clock()
         self.state = hs.get_state_handler()
+
+        self._instance_name = hs.get_instance_name()
+        self._receipts_writers = hs.config.worker.writers.receipts
+        self._join_read_receipt_client = (
+            ReplicationJoinReadReceiptRestServlet.make_client(hs)
+        )
 
     async def _received_remote_receipt(self, origin: str, content: JsonDict) -> None:
         """Called when we receive an EDU of type m.receipt from a remote HS."""
@@ -216,6 +225,39 @@ class ReceiptsHandler:
 
         if self.federation_sender and receipt_type != ReceiptTypes.READ_PRIVATE:
             await self.federation_sender.send_read_receipt(receipt)
+
+    async def add_join_read_receipt(
+        self, room_id: str, user_id: UserID, event_ids: list[str]
+    ) -> None:
+        """Mark the first of a local user's own invite or join events that they
+        can see as read, so clients have a read position to count unread
+        messages and place the unread divider from.
+        """
+        if self._instance_name not in self._receipts_writers:
+            await self._join_read_receipt_client(
+                instance_name=random.choice(self._receipts_writers),
+                room_id=room_id,
+                user_id=user_id.to_string(),
+                event_ids=event_ids,
+            )
+            return
+
+        for event_id in event_ids:
+            event = await self.store.get_event(event_id, allow_none=True)
+            # An invite to a room on another server arrives out of band and
+            # never appears in the user's timeline.
+            if event is None or event.internal_metadata.is_outlier():
+                continue
+            try:
+                if not await self.event_handler.get_event(user_id, room_id, event_id):
+                    continue
+            except AuthError:
+                # With "joined" history visibility the user can't see their invite.
+                continue
+            await self.received_client_receipt(
+                room_id, ReceiptTypes.READ, user_id, event_id, thread_id=None
+            )
+            return
 
 
 class ReceiptEventSource(EventSource[MultiWriterStreamToken, JsonMapping]):
