@@ -243,6 +243,11 @@ class ReceiptsHandler:
             return
 
         for event_id in event_ids:
+            event = await self.store.get_event(event_id, allow_none=True)
+            # An invite to a room on another server arrives out of band and
+            # never appears in the user's timeline.
+            if event is None or event.internal_metadata.is_outlier():
+                continue
             try:
                 if not await self.event_handler.get_event(user_id, room_id, event_id):
                     continue

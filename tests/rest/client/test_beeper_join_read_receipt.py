@@ -22,6 +22,8 @@ from synapse.util.clock import Clock
 
 from tests import unittest
 from tests.replication._base import BaseMultiWorkerStreamTestCase
+from tests.test_utils.event_builders import make_test_pdu_event
+from tests.unittest import FederatingHomeserverTestCase
 
 
 class JoinReadReceiptTestCase(unittest.HomeserverTestCase):
@@ -174,6 +176,56 @@ class JoinReadReceiptWorkerTestCase(BaseMultiWorkerStreamTestCase):
 
         self.helper.join(room_id, joiner, tok=joiner_tok)
         self.replicate()
+
+        _, join_event_id = self.get_success(
+            store.get_local_current_membership_for_user_in_room(joiner, room_id)
+        )
+        receipts = self.get_success(
+            store.get_receipts_for_user(joiner, [ReceiptTypes.READ])
+        )
+        self.assertEqual(receipts.get(room_id), join_event_id)
+
+
+class JoinReadReceiptRemoteInviteTestCase(FederatingHomeserverTestCase):
+    servlets = JoinReadReceiptTestCase.servlets
+
+    def default_config(self) -> dict:
+        config = super().default_config()
+        config["experimental_features"] = {"beeper_join_read_receipt_enabled": True}
+        return config
+
+    def test_out_of_band_invite_falls_back_to_join(self) -> None:
+        store = self.hs.get_datastores().main
+        creator = self.register_user("creator", "pass")
+        creator_tok = self.login("creator", "pass")
+        room_id = self.helper.create_room_as(creator, is_public=True, tok=creator_tok)
+        joiner = self.register_user("joiner", "pass")
+        joiner_tok = self.login("joiner", "pass")
+
+        remote_user = "@inviter:" + self.OTHER_SERVER_NAME
+        invite_event = make_test_pdu_event(
+            {
+                "type": EventTypes.Member,
+                "content": {"membership": "invite"},
+                "room_id": room_id,
+                "sender": remote_user,
+                "state_key": joiner,
+                "depth": 32,
+                "prev_events": [],
+                "auth_events": [],
+                "origin_server_ts": self.clock.time_msec(),
+            },
+            self.get_success(store.get_room_version(room_id)),
+        )
+        self.get_success(
+            self.hs.get_federation_handler().on_invite_request(
+                origin=self.OTHER_SERVER_NAME,
+                event=invite_event,
+                room_version=invite_event.room_version,
+            )
+        )
+
+        self.helper.join(room_id, joiner, tok=joiner_tok)
 
         _, join_event_id = self.get_success(
             store.get_local_current_membership_for_user_in_room(joiner, room_id)
