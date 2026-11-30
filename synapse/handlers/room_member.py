@@ -659,6 +659,7 @@ class RoomMemberHandler(metaclass=abc.ABCMeta):
             raise ShadowBanError()
 
         is_own_first_join = False
+        invite_event_id: str | None = None
         if (
             self.config.experimental.beeper_join_read_receipt_enabled
             and action == Membership.JOIN
@@ -669,10 +670,13 @@ class RoomMemberHandler(metaclass=abc.ABCMeta):
             # Profile changes are also joins; only a real (re)join gets a receipt.
             (
                 current_membership,
-                _,
+                current_membership_event_id,
             ) = await self.store.get_local_current_membership_for_user_in_room(
                 target.to_string(), room_id
             )
+            if current_membership == Membership.INVITE:
+                # Messages sent between the invite and the join count as unread.
+                invite_event_id = current_membership_event_id
             is_own_first_join = current_membership != Membership.JOIN
 
         key = (room_id,)
@@ -716,7 +720,7 @@ class RoomMemberHandler(metaclass=abc.ABCMeta):
                 self.hs.get_receipts_handler().add_join_read_receipt,
                 room_id,
                 target,
-                result[0],
+                [e for e in (invite_event_id, result[0]) if e],
             )
 
         return result

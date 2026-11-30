@@ -23,6 +23,7 @@ import random
 from typing import TYPE_CHECKING, Callable, Iterable, Sequence
 
 from synapse.api.constants import Direction, EduTypes, ReceiptTypes
+from synapse.api.errors import AuthError
 from synapse.appservice import ApplicationService
 from synapse.replication.http.receipts import ReplicationJoinReadReceiptRestServlet
 from synapse.streams import EventSource
@@ -226,23 +227,32 @@ class ReceiptsHandler:
             await self.federation_sender.send_read_receipt(receipt)
 
     async def add_join_read_receipt(
-        self, room_id: str, user_id: UserID, event_id: str
+        self, room_id: str, user_id: UserID, event_ids: list[str]
     ) -> None:
-        """Mark a local user's own join event as read, so clients have a read
-        position to count unread messages and place the unread divider from.
+        """Mark the first of a local user's own invite or join events that they
+        can see as read, so clients have a read position to count unread
+        messages and place the unread divider from.
         """
         if self._instance_name not in self._receipts_writers:
             await self._join_read_receipt_client(
                 instance_name=random.choice(self._receipts_writers),
                 room_id=room_id,
                 user_id=user_id.to_string(),
-                event_id=event_id,
+                event_ids=event_ids,
             )
             return
 
-        await self.received_client_receipt(
-            room_id, ReceiptTypes.READ, user_id, event_id, thread_id=None
-        )
+        for event_id in event_ids:
+            try:
+                if not await self.event_handler.get_event(user_id, room_id, event_id):
+                    continue
+            except AuthError:
+                # With "joined" history visibility the user can't see their invite.
+                continue
+            await self.received_client_receipt(
+                room_id, ReceiptTypes.READ, user_id, event_id, thread_id=None
+            )
+            return
 
 
 class ReceiptEventSource(EventSource[MultiWriterStreamToken, JsonMapping]):

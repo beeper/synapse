@@ -15,7 +15,7 @@
 from twisted.internet.testing import MemoryReactor
 
 import synapse.rest.admin
-from synapse.api.constants import ReceiptTypes
+from synapse.api.constants import EventTypes, HistoryVisibility, ReceiptTypes
 from synapse.rest.client import login, receipts, room
 from synapse.server import HomeServer
 from synapse.util.clock import Clock
@@ -68,13 +68,33 @@ class JoinReadReceiptTestCase(unittest.HomeserverTestCase):
             self._read_receipt(self.joiner), self._member_event_id(self.joiner)
         )
 
-    def test_join_after_invite_marks_join_event_read(self) -> None:
+    def _join_after_invite(self) -> str | None:
+        """Invites, sends a message, then joins; returns the invite event ID."""
         self.helper.invite(
             self.room_id, self.creator, self.joiner, tok=self.creator_tok
         )
+        invite_event_id = self._member_event_id(self.joiner)
+        self.helper.send(self.room_id, body="Before the join", tok=self.creator_tok)
         self.assertIsNone(self._read_receipt(self.joiner))
 
         self.helper.join(self.room_id, self.joiner, tok=self.joiner_tok)
+        self.assertNotEqual(self._member_event_id(self.joiner), invite_event_id)
+        return invite_event_id
+
+    def test_join_after_invite_marks_invite_read(self) -> None:
+        invite_event_id = self._join_after_invite()
+
+        self.assertEqual(self._read_receipt(self.joiner), invite_event_id)
+
+    def test_join_after_invite_with_joined_history_marks_join_read(self) -> None:
+        self.helper.send_state(
+            self.room_id,
+            EventTypes.RoomHistoryVisibility,
+            {"history_visibility": HistoryVisibility.JOINED},
+            tok=self.creator_tok,
+        )
+
+        self._join_after_invite()
 
         self.assertEqual(
             self._read_receipt(self.joiner), self._member_event_id(self.joiner)

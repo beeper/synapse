@@ -28,15 +28,15 @@ logger = logging.getLogger(__name__)
 
 
 class ReplicationJoinReadReceiptRestServlet(ReplicationEndpoint):
-    """Write a local user's read receipt on their own join event, on the
-    receipts writer.
+    """Write a local user's read receipt on their own invite or join event, on
+    the receipts writer.
 
     Request format:
 
         POST /_synapse/replication/join_read_receipt/:room_id/:user_id
 
         {
-            "event_id": "$join",
+            "event_ids": ["$invite", "$join"],
         }
 
     """
@@ -52,15 +52,15 @@ class ReplicationJoinReadReceiptRestServlet(ReplicationEndpoint):
 
     @staticmethod
     async def _serialize_payload(  # type: ignore[override]
-        room_id: str, user_id: str, event_id: str
+        room_id: str, user_id: str, event_ids: list[str]
     ) -> JsonDict:
-        return {"event_id": event_id}
+        return {"event_ids": event_ids}
 
     async def _handle_request(  # type: ignore[override]
         self, request: Request, content: JsonDict, room_id: str, user_id: str
     ) -> tuple[int, JsonDict]:
         await self.handler.add_join_read_receipt(
-            room_id, UserID.from_string(user_id), content["event_id"]
+            room_id, UserID.from_string(user_id), content["event_ids"]
         )
         return 200, {}
 
