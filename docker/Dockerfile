@@ -23,6 +23,8 @@
 ARG DEBIAN_VERSION=trixie
 ARG PYTHON_VERSION=3.13
 ARG POETRY_VERSION=2.4.1
+ARG GO_VERSION=1.27
+ARG GOSU_VERSION=1.20
 
 ###
 ### Stage 0: generate requirements.txt
@@ -119,7 +121,19 @@ RUN \
   fi
 
 ###
-### Stage 2: runtime dependencies download for ARM64 and AMD64
+### Stage 2: build gosu with a current Go toolchain
+###
+FROM --platform=$BUILDPLATFORM docker.io/library/golang:${GO_VERSION}-${DEBIAN_VERSION} AS gosu
+
+ARG TARGETARCH
+ARG GOSU_VERSION
+
+RUN git clone --depth 1 --branch ${GOSU_VERSION} https://github.com/tianon/gosu.git /gosu-src && \
+  cd /gosu-src && \
+  CGO_ENABLED=0 GOARCH=${TARGETARCH} go build -trimpath -ldflags '-d -w' -o /gosu .
+
+###
+### Stage 3: runtime dependencies download for ARM64 and AMD64
 ###
 FROM --platform=$BUILDPLATFORM docker.io/library/debian:${DEBIAN_VERSION} AS runtime-deps
 
@@ -139,7 +153,6 @@ RUN \
   apt-get update -qq && \
   apt-cache depends --recurse --no-recommends --no-suggests --no-conflicts --no-breaks --no-replaces --no-enhances --no-pre-depends \
       curl \
-      gosu \
       libjpeg62-turbo \
       libpq5 \
       libwebp7 \
@@ -167,12 +180,15 @@ RUN \
 
 
 ###
-### Stage 3: runtime
+### Stage 4: runtime
 ###
 
 FROM docker.io/library/python:${PYTHON_VERSION}-slim-${DEBIAN_VERSION}
 
 ARG TARGETARCH
+
+RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
+RUN pip install --no-cache-dir --upgrade pip
 
 # If specified, Synapse will use this as the version string in the app.
 #
@@ -190,6 +206,7 @@ LABEL org.opencontainers.image.licenses='AGPL-3.0-or-later OR LicenseRef-Element
 COPY --from=runtime-deps /install-${TARGETARCH}/etc /etc
 COPY --from=runtime-deps /install-${TARGETARCH}/usr /usr
 COPY --from=runtime-deps /install-${TARGETARCH}/var /var
+COPY --from=gosu /gosu /usr/sbin/gosu
 
 # Copy the installed python packages from the builder stage.
 #
